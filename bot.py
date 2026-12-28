@@ -14027,12 +14027,12 @@ def handle_admin_callback(call, data, chat_id, msg_id):
     if data.startswith("admin_quick_remove|"):
         try:
             uid = int(data.split("|")[1])
-            if remove_user_access(uid, user_id):
+            if remove_user_access(uid, call.from_user.id):
                 bot.answer_callback_query(call.id, f"User {uid} removed!", show_alert=True)
             else:
                 bot.answer_callback_query(call.id, "Cannot remove an admin.", show_alert=True)
         except (ValueError, IndexError):
-            pass
+            bot.answer_callback_query(call.id, "Invalid user ID.", show_alert=True)
         return
 
     if data == "admin_ban_unban":
