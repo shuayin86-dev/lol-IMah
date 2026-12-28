@@ -190,8 +190,8 @@ def test_user_dm_in_bot():
     assert re.search(r"send_otp_card_dm\(\s*matched_user", src), \
         "run() should DM the matched user with the OTP card"
 
-    # Balance increment: +$0.006 per OTP
-    assert "0.006" in src, "Balance increment of $0.006 per OTP"
+    # Balance increment: resolved per number/app (not a hard-coded price)
+    assert "resolve_credit_price(" in src, "OTP credit price should be resolved dynamically"
 
     print("  ✅ PASS: user_dm_in_bot")
 
