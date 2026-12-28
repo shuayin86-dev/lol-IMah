@@ -447,20 +447,12 @@ def otp_lang_tag(iso):
 
 
 def otp_number_display(number, watermark=None):
-    """Country prefix + four premium red dots + the last four digits.
-
-    Matches the reference group format; numbers too short to mask pass
-    through unchanged.
-    """
+    """Full number in the exact ``+<digits>`` format (no masking)."""
     n = str(number or "").strip()
     digits = re.sub(r"\D", "", n)
-    if len(digits) < 10:
+    if not digits:
         return html.escape(n)
-    dial = next((code for code in sorted(DIAL_TO_ISO, key=len, reverse=True)
-                 if digits.startswith(code)), "")
-    prefix_len = len(dial) + 1 if dial else 5
-    mask = pe("\U0001F534", "\U0001F534") * 4 if watermark is None else html.escape(str(watermark))
-    return "+" + digits[:prefix_len] + mask + digits[-4:]
+    return "+" + digits
 
 
 def build_otp_group_message(number, otp, service, iso=None, number_link="",
@@ -510,8 +502,8 @@ def build_otp_group_message(number, otp, service, iso=None, number_link="",
     fire_id = premium_icon("fire")
     rows = []
     if has_otp:
-        # The group button label hides the code; tapping it still copies the real OTP.
-        copy_btn = {"text": f"{svc} | ****", "style": "success"}
+        # The group button label shows the real OTP; tapping it copies it.
+        copy_btn = {"text": f"{svc} | {otp_s}", "style": "success"}
         if fire_id:
             copy_btn["icon_custom_emoji_id"] = fire_id
         if copy_mode == "callback":

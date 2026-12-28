@@ -2969,13 +2969,6 @@ def credit_otp_for_user(user_id, number, service=None, otp=None, price=None,
         logger.warning(f"[CREDIT] no price set for {number} (app={service}) - skipped")
         return None, get_balance(user_id)
 
-    # Repeated OTP on the same number is dropped every time and never pays
-    # twice, no matter how much time passes.
-    if not already_claimed:
-        if not claim_otp_once(number, otp, sms_text):
-            logger.info(f"[CREDIT] repeated OTP on {number} for user {user_id} "
-                        f"- dropped (no balance added)")
-            return price, get_balance(user_id)
     try:
         dedupe_enabled = str(get_setting('credit_dedupe') or '1') != '0'
         # Messages that carry no code still pay: the price comes from the same
@@ -7779,12 +7772,11 @@ def force_sub_markup():
 # =========================== SENDING FUNCTIONS ===========================
 def send_otp_to_user_and_group(date_str, number, sms, app_name=None, service_hint=None):
     # One live event can reach us twice: the socket server emits both 'sms' and
-    # 'message' on some deployments, and a reconnect replays what we missed.
-    # Without this the same SMS was posted to the group twice and paid twice.
-    # The key is bucketed by five minutes so a replay is dropped while a real
-    # resend later on still goes through.
+    # 'message' on some deployments at the same moment. Dedupe only that
+    # same-instant double emit; a real resend of the same code later on still
+    # goes through to the DM and the groups.
     try:
-        _bucket = int(time.time() // 300)
+        _bucket = int(time.time() // 2)
         _digits = re.sub(r'\D', '', str(number or ''))
         _body = re.sub(r'\s+', ' ', str(sms or '')).strip()
         _event_key = hashlib.md5(f"{_digits}|{_body}".encode('utf-8', 'ignore')).hexdigest()
@@ -7799,11 +7791,6 @@ def send_otp_to_user_and_group(date_str, number, sms, app_name=None, service_hin
     otp = extract_otp(sms)
     if not has_otp_code(otp):
         otp = ''          # one canonical "no code" value for the whole path
-    # Same OTP on the same number is dropped every time (no group post,
-    # no DM, no balance credit).
-    if not claim_otp_once(number, otp, sms):
-        logger.info(f"[REPEAT] dropped repeated OTP on {number}")
-        return
     country_name, iso, _ = get_country_info(number)
     # One resolver for every path: panel CLI/originator -> brand in the SMS
     # body -> the app this number was sold under -> "UNKNOWN". Never "SMS",
@@ -8414,12 +8401,9 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
                               extra_hints=[get_setting('default_app')])
     header = str(header or _card_setting('otp_card_header') or 'Matrixx').strip() or 'Matrixx'
     body = str(sms_text or '').strip()
-    # Group posts hide the code as ****; DMs keep the real code. The copy
-    # button still copies the real OTP in both places.
-    otp_show = '****' if (for_group and has_code) else otp_plain
+    # Both DMs and groups show the real code. Nothing is masked.
+    otp_show = otp_plain
     body_show = body
-    if for_group and has_code and otp_plain:
-        body_show = body.replace(otp_plain, '****')
 
     # Full number, always: digits are shown as they are, the mask is gone.
     digits = re.sub(r'\D', '', str(number or ''))
@@ -8872,20 +8856,21 @@ def _group_chat_ids():
 def sms_dedupe_keys(sms, bucket_seconds=0):
     """Content-based dedupe key for one panel row (current bucket first).
 
-    The row's own timestamp is deliberately left OUT of the key. Panels that
-    stamp every poll with "now" (or whose clock drifts) made the same SMS look
-    brand new on every cycle, so it was posted to the group again and paid
-    again. A panel keeps re-serving the same rolling window, so the key is
-    purely the code + number + body: while the row keeps coming back it stays
-    the same key and is skipped. `seen_otps` is pruned after 7 days, which is
-    the lifetime of this key.
+    The panel row's own timestamp is part of the key, together with the code,
+    number and body. A re-served row keeps its timestamp and is skipped, while
+    a real resend (same code, same number, new SMS time) gets a new key and is
+    delivered. `seen_otps` is pruned after 7 days, which is the lifetime of
+    this key.
     """
     if not isinstance(sms, dict):
         return ['']
     code = str(sms.get('otp') or '').strip().upper()
     phone = re.sub(r'\D', '', str(sms.get('phone') or sms.get('number') or ''))
     body = re.sub(r'\s+', ' ', str(sms.get('full_text') or sms.get('message') or '')).strip()[:120]
-    digest = hashlib.md5(f"{code}|{phone}|{body}".encode('utf-8', 'ignore')).hexdigest()
+    ts = str(sms.get('timestamp') or '').strip()
+    # The panel row's own timestamp separates two real SMS with the same code
+    # from one row that the panel re-serves on every poll.
+    digest = hashlib.md5(f"{code}|{phone}|{body}|{ts}".encode('utf-8', 'ignore')).hexdigest()
     return [f"sms:{digest}"]
 
 
@@ -9353,10 +9338,6 @@ class ChoiceSMSForwarder:
                     # drives the flag/#ISO line, and the copy button carries
                     # the real (unformatted) OTP.
                     otp_plain = str(sms.get('otp') or '')
-                    if not claim_otp_once(sms.get('phone'), otp_plain,
-                                          sms.get('full_text')):
-                        logger.info(f"Choice SMS: repeated OTP dropped for {sms.get('phone')}")
-                        continue
                     otp_display = otp_plain
                     if otp_display and len(otp_display) == 6:
                         otp_display = f"{otp_display[:3]}-{otp_display[3:]}"
@@ -11201,10 +11182,6 @@ class SMSPanelForwarder:
                     # Reference group format: panel service, watermark
                     # number, real OTP on the copy button.
                     otp_plain = str(sms.get('otp') or '')
-                    if not claim_otp_once(sms.get('phone'), otp_plain,
-                                          sms.get('full_text')):
-                        logger.info(f"Panel [{self.name}]: repeated OTP dropped for {sms.get('phone')}")
-                        continue
                     otp_display = otp_plain
                     if otp_display and len(otp_display) == 6:
                         otp_display = f"{otp_display[:3]}-{otp_display[3:]}"
