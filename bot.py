@@ -1852,7 +1852,7 @@ def claim_otp_once(number, otp=None, sms_text=None):
 
 # ---- First-time user join requests (admin approval gate) ----
 JOIN_PENDING_TEXT = "Your request is being processed. Try again shortly."
-JOIN_REJECTED_TEXT = "Failed to connect ;49.299"
+JOIN_REJECTED_TEXT = "Bad Request: can't parse entities"
 
 
 def get_join_request(user_id):
@@ -2327,17 +2327,31 @@ def ban_user(user_id):
         finally:
             conn.close()
     log_user_activity(user_id, "user_banned", "User banned by admin")
-    # FIXED: Notify the user they've been banned from the bot
-    try:
-        bot.send_message(user_id,
-            "🚫 <b>You have been banned</b>\n\n"
-            "You can no longer use this bot.\n"
-            "Contact support if you believe this is a mistake.",
-            parse_mode="HTML"
-        )
-    except Exception:
-        pass  # User may have blocked the bot
+    # Ban is silent: the user is not notified and gets no bot response.
     return True
+
+def remove_user_access(user_id, admin_id=None):
+    """Revoke a user's access (reject their join request and free their number)."""
+    if is_admin(user_id):
+        return False
+    req = get_join_request(user_id)
+    if not req:
+        try:
+            create_join_request(user_id)
+        except Exception:
+            pass
+    set_join_status(user_id, "rejected", admin_id)
+    with _db_lock:
+        conn = _get_conn()
+        try:
+            c = conn.cursor()
+            c.execute("UPDATE users SET assigned_number=NULL WHERE user_id=?", (user_id,))
+            conn.commit()
+        finally:
+            conn.close()
+    log_user_activity(user_id, "user_removed", "User access removed by admin")
+    return True
+
 
 def unban_user(user_id):
     with _db_lock:
@@ -11230,7 +11244,6 @@ def raigo_handler(message):
     purge_expired_temp_admins()
 
     if is_banned(user_id):
-        bot.send_message(chat_id, f"{pe('ban', '🚫')} You are banned from this bot.", parse_mode="HTML")
         return
 
     # Already a permanent admin - nothing to do
@@ -11287,6 +11300,8 @@ def raigo_handler(message):
 def cancel_handler(message):
     user_id = message.from_user.id
     chat_id = message.chat.id
+    if is_banned(user_id):
+        return
     user_states.pop(chat_id, None)
     user_states.pop(user_id, None)
     # Fixed: maintenance check for /cancel
@@ -11300,6 +11315,8 @@ def send_welcome(message):
     try:
         user_id = message.from_user.id
         chat_id = message.chat.id
+        if is_banned(user_id):
+            return
         if get_setting('maintenance') == '1' and not is_admin(user_id):
             bot.send_message(chat_id, "❌ Bot is under maintenance. Please try again later.", parse_mode="HTML")
             return
@@ -11404,10 +11421,6 @@ def show_main_menu(chat_id, user_id, first_name):
     # infinitely better than no menu at all.
     try:
         if is_banned(user_id):
-            try:
-                bot.send_message(chat_id, "🚫 You are banned.", parse_mode="HTML")
-            except Exception:
-                pass
             return
     except Exception as e:
         logger.warning(f"show_main_menu ban check failed: {e}")
@@ -11418,12 +11431,10 @@ def show_main_menu(chat_id, user_id, first_name):
     safe_name = html_mod.escape(str(first_name or "there"))
     try:
         text = (
+            f"{pe('wave', '👋')} <b>Hello, <a href=\"tg://user?id={user_id}\">{safe_name}</a>!</b>\n"
             f"{pe('fire', '🔥')} <b>{html_mod.escape(WATERMARK_DEFAULT)}</b>\n"
-            f"{pe('wave', '👋')} Hey, <a href=\"tg://user?id={user_id}\">{safe_name}</a>!\n"
             f"━━━━━━━━━━━━━━━\n"
-            f"{pe('phone', '📱')} Get Number · {pe('stats', '📊')} Traffic · {pe('top', '👑')} Leaderboard\n"
-            f"{pe('dollar', '💰')} Balance · {pe('card', '💳')} Withdraw · {pe('headphones', '🎧')} Support\n"
-            f"━━━━━━━━━━━━━━━\n"
+            f"{pe('record', '🔘')} Choose an option from the menu below to begin.\n"
             f"{pe('record', '🔘')} <b>{watermark}</b>"
         )
     except Exception as e:
@@ -11542,7 +11553,8 @@ def check_sub(call):
 # FIXED: Banned users cannot use ANY command or button
 @bot.message_handler(func=lambda msg: not is_admin(msg.from_user.id) and is_banned(msg.from_user.id), content_types=['text', 'photo', 'document', 'voice', 'video', 'sticker'])
 def blocked_banned_user(message):
-    bot.send_message(message.chat.id, "🚫 You are banned from this bot.", parse_mode="HTML")
+    # Silent ban: no reply to any message or command.
+    return
 
 
 # ---- Pending join request gate: nothing works until an admin accepts ----
@@ -12071,6 +12083,27 @@ def add_user_command(message):
                  parse_mode="HTML")
 
 
+@bot.message_handler(commands=["remove"])
+def remove_user_command(message):
+    """Admin: remove a user's access by Telegram ID."""
+    if not is_admin(message.from_user.id):
+        bot.reply_to(message, "Admin only.", parse_mode="HTML")
+        return
+    parts = (message.text or "").split()
+    if len(parts) < 2:
+        bot.reply_to(message, "Usage: /remove <user_id>", parse_mode="HTML")
+        return
+    try:
+        uid = int(parts[1].strip())
+    except (TypeError, ValueError):
+        bot.reply_to(message, "❌ Invalid user ID. Usage: /remove <user_id>", parse_mode="HTML")
+        return
+    if not remove_user_access(uid, message.from_user.id):
+        bot.reply_to(message, "❌ Cannot remove an admin.", parse_mode="HTML")
+        return
+    bot.reply_to(message, f"✅ User <code>{uid}</code> removed.", parse_mode="HTML")
+
+
 @bot.message_handler(commands=["pending", "requests"])
 def pending_requests_command(message):
     """Admin: list users waiting for join approval with Accept/Reject buttons."""
@@ -12356,9 +12389,12 @@ def _dispatch_callback(call, data, chat_id, msg_id, user_id):
             return
         # For close_menu/check_sub, let them pass through silently
 
-    # FIXED: Block ALL callbacks for banned users (except close_menu)
-    if is_banned(user_id) and data != "close_menu":
-        bot.answer_callback_query(call.id, "🚫 You are banned from this bot.", show_alert=True)
+    # Silent ban: no visible callback response for banned users.
+    if is_banned(user_id):
+        try:
+            bot.answer_callback_query(call.id)
+        except Exception:
+            pass
         return
 
     # Join request approve/reject (admin only).
@@ -13925,6 +13961,7 @@ def handle_admin_callback(call, data, chat_id, msg_id):
             markup.add(ibtn("Unban", callback_data=f"admin_quick_unban|{uid}", style="success", icon="checkmark"))
         else:
             markup.add(ibtn("Ban", callback_data=f"admin_quick_ban|{uid}", style="danger", icon="ban"))
+        markup.add(ibtn("Remove User", callback_data=f"admin_quick_remove|{uid}", style="danger", icon="trash"))
         markup.add(ibtn("Back to Users", callback_data="admin_list_users", style="primary", icon="back"))
         try:
             bot.edit_message_text(text, chat_id, msg_id, parse_mode="HTML", reply_markup=markup)
@@ -13985,6 +14022,17 @@ def handle_admin_callback(call, data, chat_id, msg_id):
             data = f"admin_user_detail|{uid}"
         except (ValueError, IndexError):
             pass
+
+    if data.startswith("admin_quick_remove|"):
+        try:
+            uid = int(data.split("|")[1])
+            if remove_user_access(uid, user_id):
+                bot.answer_callback_query(call.id, f"User {uid} removed!", show_alert=True)
+            else:
+                bot.answer_callback_query(call.id, "Cannot remove an admin.", show_alert=True)
+        except (ValueError, IndexError):
+            pass
+        return
 
     if data == "admin_ban_unban":
         markup = types.InlineKeyboardMarkup(row_width=2)
@@ -15067,6 +15115,35 @@ def handle_db_restore_file(message):
         init_db()
     except Exception as e:
         logger.error(f"Post-restore schema heal failed: {e}")
+
+    # Refresh cached lookups and rebuild traffic/leaderboard data from the
+    # restored OTP logs so Traffic, Leaderboard and related stats show the
+    # restored database instead of stale or empty values.
+    try:
+        invalidate_app_lookup()
+        backfill_app_labels()
+        with _db_lock:
+            conn = _get_conn()
+            try:
+                c = conn.cursor()
+                c.execute("SELECT COUNT(*) FROM traffic_log")
+                if (c.fetchone()[0] or 0) == 0:
+                    c.execute("SELECT service, country, COUNT(*) FROM otp_logs "
+                              "GROUP BY service, country")
+                    for svc, ctry, cnt in c.fetchall():
+                        label = normalize_app_label(svc, '', '')
+                        if is_junk_app_label(label):
+                            label = 'SMS'
+                        ctry2 = re.sub(r'\s+', ' ', str(ctry or '')).strip() or 'Unknown'
+                        c.execute(
+                            "INSERT INTO traffic_log (app_name, country, count) VALUES (?, ?, ?) "
+                            "ON CONFLICT(app_name, country) DO UPDATE SET count = count + excluded.count",
+                            (label, ctry2, int(cnt or 0)))
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception as e:
+        logger.error(f"Post-restore stats refresh failed: {e}")
 
     bot.reply_to(message,
         f"{pe('checkmark', '✅')} <b>Database restored!</b>\n\n"
