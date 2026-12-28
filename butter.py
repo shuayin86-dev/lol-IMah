@@ -12031,6 +12031,46 @@ def profile_command(message):
     bot.send_message(message.chat.id, text, parse_mode="HTML", reply_markup=markup)
 
 
+@bot.message_handler(commands=["add"])
+def add_user_command(message):
+    """Admin: approve/add a user by Telegram ID, including rejected users."""
+    if not is_admin(message.from_user.id):
+        bot.reply_to(message, "Admin only.", parse_mode="HTML")
+        return
+    parts = (message.text or "").split()
+    if len(parts) < 2:
+        bot.reply_to(message, "Usage: /add <user_id>", parse_mode="HTML")
+        return
+    try:
+        uid = int(parts[1].strip())
+    except (TypeError, ValueError):
+        bot.reply_to(message, "❌ Invalid user ID. Usage: /add <user_id>", parse_mode="HTML")
+        return
+    req = get_join_request(uid)
+    uname = (req[1] if req else "") or ""
+    fname = (req[2] if req else "") or ""
+    lname = (req[3] if req else "") or ""
+    if not req:
+        try:
+            create_join_request(uid, uname, fname, lname)
+        except Exception as _ae:
+            logger.warning(f"/add create_join_request failed: {_ae}")
+    set_join_status(uid, "approved", message.from_user.id)
+    if not get_user(uid):
+        try:
+            save_user(uid, username=uname, first_name=fname, last_name=lname, balance=0.0)
+        except Exception as _ae:
+            logger.warning(f"/add save_user failed: {_ae}")
+    try:
+        bot.send_message(uid, "✅ Your request has been accepted. Send /start to continue.",
+                         parse_mode="HTML")
+    except Exception:
+        pass
+    bot.reply_to(message,
+                 f"✅ User <code>{uid}</code> added and approved.",
+                 parse_mode="HTML")
+
+
 @bot.message_handler(commands=["pending", "requests"])
 def pending_requests_command(message):
     """Admin: list users waiting for join approval with Accept/Reject buttons."""
@@ -12367,6 +12407,8 @@ def _dispatch_callback(call, data, chat_id, msg_id, user_id):
                                   parse_mode="HTML")
         except Exception:
             pass
+        # Decided requests disappear after 1 minute; pending ones stay.
+        _schedule_delete(chat_id, msg_id, 60)
         return
 
     # Nothing works for an unapproved user, even old buttons.
