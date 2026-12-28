@@ -7553,13 +7553,8 @@ def send_otp_to_user_and_group(date_str, number, sms, app_name=None, service_hin
                                   service_hint=service_hint,
                                   extra_hints=[get_setting('default_app')])
 
-    # Optional brand filter. It is OFF by default: it used to drop every OTP
-    # whose sender was not in ALLOWED_SERVICES (banks, wallets, betting apps),
-    # silently killing real traffic. Turn it on only if you want that.
-    if str(get_setting('service_filter_on') or '0') == '1' and not app_name:
-        if ALLOWED_SERVICES and detect_service(sms) not in ALLOWED_SERVICES:
-            logger.info(f"Filtered by service detection: {service}")
-            return
+    # No service/brand filtering: every new OTP is delivered to the DM and
+    # the OTP groups immediately (repeats are still handled by the guard).
     logger.info(f"[OTP] Processing: number={number}, service={service}, app_name={app_name}")
 
     user_id = get_user_by_number(number)
@@ -8160,6 +8155,12 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
                               extra_hints=[get_setting('default_app')])
     header = str(header or _card_setting('otp_card_header') or 'Matrixx').strip() or 'Matrixx'
     body = str(sms_text or '').strip()
+    # Group posts hide the code as ****; DMs keep the real code. The copy
+    # button still copies the real OTP in both places.
+    otp_show = '****' if (for_group and has_code) else otp_plain
+    body_show = body
+    if for_group and has_code and otp_plain:
+        body_show = body.replace(otp_plain, '****')
 
     # Full number, always: digits are shown as they are, the mask is gone.
     digits = re.sub(r'\D', '', str(number or ''))
@@ -8198,9 +8199,9 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
     if not _card_flag('otp_card_on'):
         plain = [strip_html_tags(line_text)]
         if has_code:
-            plain.append("CODE: " + otp_plain)
+            plain.append("CODE: " + otp_show)
         if body:
-            plain.append("SMS: " + body)
+            plain.append("SMS: " + body_show)
         plain_text = "\n".join(p for p in plain if p)
         return plain_text, None, plain_text
 
@@ -8219,7 +8220,7 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
     text = line_text
     if quote_body:
         expandable = " expandable" if _card_flag('otp_card_box_premium') else ""
-        text += f"\n\n<blockquote{expandable}>" + html_mod.escape(body) + "</blockquote>"
+        text += f"\n\n<blockquote{expandable}>" + html_mod.escape(body_show) + "</blockquote>"
     # Group post: panel name as very small text below the card.
     if for_group and panel_name:
         text += ("\n<i><code>"
@@ -8230,9 +8231,9 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
     # reject HTML or the keyboard.
     fb_parts = [strip_html_tags(line_text)]
     if has_code:
-        fb_parts.append("CODE: " + otp_plain)
+        fb_parts.append("CODE: " + otp_show)
     if body:
-        fb_parts.append("SMS: " + body)
+        fb_parts.append("SMS: " + body_show)
     if money_on and price is not None:
         try:
             if float(price) > 0:
@@ -8288,7 +8289,7 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
         if has_code:
             if for_group:
                 copy_label = (f"{str(svc or 'OTP')[:28]} | "
-                              f"{re.sub(r'[ \t\r\n]+', ' ', copy_payload).strip()}")
+                              f"{otp_show}")
             else:
                 copy_label = iso_v + " | " + header
         else:

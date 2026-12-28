@@ -510,7 +510,8 @@ def build_otp_group_message(number, otp, service, iso=None, number_link="",
     fire_id = premium_icon("fire")
     rows = []
     if has_otp:
-        copy_btn = {"text": f"{svc} | {otp_s}", "style": "success"}
+        # The group button label hides the code; tapping it still copies the real OTP.
+        copy_btn = {"text": f"{svc} | ****", "style": "success"}
         if fire_id:
             copy_btn["icon_custom_emoji_id"] = fire_id
         if copy_mode == "callback":
