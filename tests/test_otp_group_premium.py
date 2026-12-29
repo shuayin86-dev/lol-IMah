@@ -149,9 +149,8 @@ def main():
         fails.append(f"builder text misses #ZW or still has a language tag: {text!r}")
     if "<tg-emoji" not in text:
         fails.append(f"builder text has no premium emoji: {text!r}")
-    red_mask = premium_emoji.pe("\U0001F534", "\U0001F534") * 4
-    if "+2637" + red_mask + "8206" not in text:
-        fails.append(f"builder text misses the premium red-dot mask: {text!r}")
+    if "+263771238206" not in text:
+        fails.append(f"builder text misses the full number: {text!r}")
     if "PayPal" in text or "app" in text.lower():
         fails.append(f"service/app name should not appear in the group body: {text!r}")
     if not re.search(r'<tg-emoji emoji-id="\d+">🔥</tg-emoji>', text):
@@ -161,7 +160,7 @@ def main():
     if "030061" in text:
         fails.append(f"the demo OTP leaked into the message body: {text!r}")
     else:
-        print("PASS: reference layout = flag #ISO red-dot masked-number")
+        print("PASS: reference layout = flag #ISO full number, no mask")
 
     # 11. Green copy button with the REAL otp; blue NUMBER/CHANNEL buttons.
     copy_btn = kb["inline_keyboard"][0][0]

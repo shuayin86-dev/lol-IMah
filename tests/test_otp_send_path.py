@@ -54,7 +54,7 @@ body = payload.get("text", "")
 check("body has one line (no language tag)", body.count("\n") == 0, repr(body))
 check("body premiumized", "<tg-emoji" in body, body[:120])
 check("body has #ZW, no #EN/#AR tag", "#ZW" in body and "#EN" not in body and "#AR" not in body, body)
-check("body has premium red-dot mask", "🔴🔴🔴🔴" in re.sub(r"<[^>]+>", "", body), body)
+check("body shows the full number", "+263771238206" in re.sub(r"<[^>]+>", "", body), body)
 check("parse_mode kept", payload.get("parse_mode") == "HTML")
 
 markup = json.loads(payload["reply_markup"])
@@ -182,8 +182,8 @@ check("no-code group retains NUMBER and CHANNEL buttons",
       [button["text"] for button in no_code_kb["inline_keyboard"][-1]]
       == ["NUMBER", "CHANNEL"],
       str(no_code_kb))
-check("no-code card still has premium phone mask",
-      "🔴🔴🔴🔴" in re.sub(r"<[^>]+>", "", no_code_text), no_code_text)
+check("no-code card shows the full number",
+      "+263771238206" in re.sub(r"<[^>]+>", "", no_code_text), no_code_text)
 
 no_code_dm_text, no_code_dm_kb = bot.build_otp_card(
     "+263771238206", "", "Unknown", "ZW", sms_text=no_code_message)

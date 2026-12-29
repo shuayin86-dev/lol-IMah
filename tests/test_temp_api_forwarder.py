@@ -127,9 +127,10 @@ check("delivered", ok is True)
 check("one send call", len(sent_calls) == 1, str(len(sent_calls)))
 chat_id, body, kb = sent_calls[0]
 check("sent to the group", chat_id == -100123, str(chat_id))
-check("body has premium red-dot mask", "🔴🔴🔴🔴" in re.sub(r"<[^>]+>", "", body), body)
+body_plain = re.sub(r"<[^>]+>", "", body)
+check("body shows the full number", "2347020296087" in body_plain, body_plain)
+check("body has no red-dot mask", "🔴🔴🔴🔴" not in body_plain, body_plain)
 check("body has #ISO tag", "#NG" in body, body)
-check("raw phone number is masked out", "2347020296087" not in body, body)
 premium_body = premiumize(body)
 check("body premiumizes to <tg-emoji>", "<tg-emoji" in premium_body,
       premium_body[:120])

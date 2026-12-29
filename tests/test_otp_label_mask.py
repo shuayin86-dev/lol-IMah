@@ -68,8 +68,10 @@ if 'emoji-id="5411225014148014586">🔴</tg-emoji>' in dm_text:
 group_text, keyboard = premium_emoji.build_otp_group_message(
     "+2348012345678", "123456", "A" * 100, "NG"
 )
-if group_text.count('emoji-id="5411225014148014586">🔴</tg-emoji>') != 4:
-    raise SystemExit(f"group number does not use four premium red dots: {group_text!r}")
+if "+2348012345678" not in group_text:
+    raise SystemExit(f"group post does not show the full number: {group_text!r}")
+if 'emoji-id="5411225014148014586">🔴</tg-emoji>' in group_text:
+    raise SystemExit(f"group post must not mask the number: {group_text!r}")
 
 copy_label = keyboard["inline_keyboard"][0][0]["text"]
 if len(copy_label) > 64 or not copy_label.endswith(" | 123456"):
@@ -78,5 +80,5 @@ if len(copy_label) > 64 or not copy_label.endswith(" | 123456"):
 print("PASS: folder labels resolve to shortened stock app names")
 print("PASS: numeric sender IDs are preserved and folder names are not shown as services")
 print("PASS: traffic screen displays numeric sender IDs instead of SMS")
-print("PASS: bot DM shows the full number and the shared group number mask uses premium red dots")
+print("PASS: bot DM and group post both show the full number, with no mask")
 print("PASS: long group app names are shortened within Telegram button limits")

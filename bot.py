@@ -1415,7 +1415,8 @@ def init_db():
             number TEXT,
             country_code TEXT,
             assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            released_at TIMESTAMP
+            released_at TIMESTAMP,
+            price_per_otp REAL
         )''')
         c.execute('''CREATE TABLE IF NOT EXISTS blacklist (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1627,6 +1628,12 @@ def init_db():
         _sf_cols = [r[1] for r in c.execute("PRAGMA table_info(stock_folders)")]
         if "price_per_otp" not in _sf_cols:
             c.execute("ALTER TABLE stock_folders ADD COLUMN price_per_otp REAL")
+        # The rate a number pays is copied onto its assignment: the stock row is
+        # deleted once the number is sold, and without this copy a restart left
+        # the OTP with no price, so it was never credited.
+        _nh_cols = [r[1] for r in c.execute("PRAGMA table_info(number_history)")]
+        if "price_per_otp" not in _nh_cols:
+            c.execute("ALTER TABLE number_history ADD COLUMN price_per_otp REAL")
         # Old stock could be saved with no price at all. Now that every number
         # is paid at its folder's rate, stamp that rate onto those rows once so
         # nothing is left unpriced (an unpriced number pays nothing).
@@ -2837,7 +2844,32 @@ def get_price_for_number(number, app_hint=None):
             rank = (1 if app_match else 0, tier[0], tier[1], row_id)
             if best is None or rank > best[0]:
                 best = (rank, p)
-    return best[1] if best else None
+    if best:
+        return best[1]
+    # Sold numbers are removed from combos, so their rate no longer exists in
+    # stock. The assignment kept a copy: use it instead of paying nothing.
+    try:
+        rows = _up_read(
+            "SELECT price_per_otp FROM number_history "
+            "WHERE number=? AND price_per_otp IS NOT NULL "
+            "ORDER BY CASE WHEN released_at IS NULL THEN 0 ELSE 1 END, id DESC "
+            "LIMIT 1", (target,))
+        if rows:
+            return _positive_price(rows[0][0])
+    except Exception as e:
+        logger.debug(f"get_price_for_number history fallback failed: {e}")
+    # Last resort for numbers sold before the rate was saved: pay the amount
+    # this number actually earned last time instead of paying nothing.
+    try:
+        rows = _up_read(
+            "SELECT amount FROM balance_ledger WHERE reason='otp' AND amount > 0 "
+            "AND REPLACE(REPLACE(REPLACE(number,'+',''),' ',''),'-','')=? "
+            "ORDER BY id DESC LIMIT 1", (target,))
+        if rows:
+            return _positive_price(rows[0][0])
+    except Exception as e:
+        logger.debug(f"get_price_for_number ledger fallback failed: {e}")
+    return None
 
 def resolve_credit_price(number, app_hint=None):
     """What one OTP on this number pays: the price the admin set, nothing else.
@@ -3057,7 +3089,18 @@ def assign_number_to_user(user_id, number):
     a brand-new user, so the number was written to number_history (blocking it for
     everyone forever) without ever reaching that user's assigned_number.
     Stores digits-only canonical form so matching against stock works regardless of +/spacing.
+    The rate is copied into number_history: the stock row is deleted when the
+    number is sold, so the assignment itself must remember what it pays.
     """
+    price_hints = {}
+    for _part in _split_assigned(number):
+        _key = _num_key(_part)
+        if not _key:
+            continue
+        try:
+            price_hints[_key] = get_price_for_number(_key)
+        except Exception:
+            price_hints[_key] = None
     with _db_lock:
         conn = _get_conn()
         try:
@@ -3090,9 +3133,12 @@ def assign_number_to_user(user_id, number):
             if not changed:
                 return True
             c.execute("UPDATE users SET assigned_number=? WHERE user_id=?", (",".join(current), user_id))
-            # Record in the ever-assigned ledger so this number can never go to another user
+            # Record in the ever-assigned ledger so this number can never go to another user.
+            # price_per_otp keeps the rate after the stock row is deleted.
             for k in new_keys:
-                c.execute("INSERT INTO number_history (user_id, number) VALUES (?, ?)", (user_id, k))
+                c.execute("INSERT INTO number_history "
+                          "(user_id, number, price_per_otp) VALUES (?, ?, ?)",
+                          (user_id, k, price_hints.get(k)))
             conn.commit()
         finally:
             conn.close()
@@ -3161,21 +3207,60 @@ def release_number(number):
 def purge_assigned_from_stock():
     """Self-heal: remove every stock entry that is currently assigned to any user.
     Keeps stock counts truthful even for numbers added before this check existed,
-    and drops combos/private combos that end up empty."""
+    and drops combos/private combos that end up empty.
+
+    Before a sold number leaves stock, its rate is copied onto the live
+    assignment in number_history. Without that copy the number had no price
+    after the next restart, so its OTPs were never credited.
+    """
     with _db_lock:
         conn = _get_conn()
         c = conn.cursor()
-        assigned = set()
-        c.execute("SELECT assigned_number FROM users WHERE assigned_number IS NOT NULL AND assigned_number != ''")
-        for (cell,) in c.fetchall():
-            assigned.update(k for k in (_num_key(p) for p in _split_assigned(cell)) if k)
+        assigned = {}
+        c.execute("SELECT user_id, assigned_number FROM users WHERE assigned_number IS NOT NULL AND assigned_number != ''")
+        for uid, cell in c.fetchall():
+            for k in (_num_key(p) for p in _split_assigned(cell)):
+                if k:
+                    assigned.setdefault(k, uid)
         if not assigned:
             conn.close()
             return
-        c.execute("SELECT id, numbers FROM combos")
+        folder_rates = {}
+        try:
+            for _name, _rate in c.execute("SELECT name, price_per_otp FROM stock_folders"):
+                _p = _positive_price(_rate)
+                if _p is not None:
+                    folder_rates[_name] = _p
+        except Exception:
+            folder_rates = {}
+        c.execute("SELECT id, numbers, price_per_otp, folder_name FROM combos")
         combos = c.fetchall()
+        # Save each sold number's rate on its live assignment before deleting it.
+        for _cid, nums_json, row_price, folder in combos:
+            try:
+                _nums = json.loads(nums_json) if nums_json else []
+            except Exception:
+                continue
+            _p = _positive_price(row_price)
+            if _p is None:
+                _p = folder_rates.get(folder)
+            if _p is None:
+                continue
+            for n in _nums:
+                k = _num_key(n)
+                uid = assigned.get(k)
+                if uid is None:
+                    continue
+                cur = c.execute(
+                    "UPDATE number_history SET price_per_otp=? "
+                    "WHERE number=? AND released_at IS NULL AND price_per_otp IS NULL",
+                    (_p, k))
+                if cur.rowcount == 0:
+                    c.execute("INSERT INTO number_history "
+                              "(user_id, number, price_per_otp) VALUES (?, ?, ?)",
+                              (uid, k, _p))
         removed = 0
-        for combo_id, nums_json in combos:
+        for combo_id, nums_json, _row_price, _folder in combos:
             try:
                 nums = json.loads(nums_json) if nums_json else []
             except Exception:
@@ -8413,17 +8498,10 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
     otp_show = otp_plain
     body_show = body
 
-    # DM cards keep the full number. Group posts mask the middle digits with
-    # the four premium red dots so the raw phone number is not published.
+    # Full number in both the DM and the group post. No masking in groups.
     digits = re.sub(r'\D', '', str(number or ''))
     full_number = ('+' + digits) if digits else str(number or '').strip()
     display_number = html_mod.escape(full_number)
-    if for_group and digits and len(digits) >= 10:
-        dial = next((code for code in sorted(COUNTRY_CODES, key=len, reverse=True)
-                     if digits.startswith(code)), '')
-        prefix_len = len(dial) + 1 if dial else 5
-        display_number = ('+' + digits[:prefix_len] + pe('\U0001F534', '\U0001F534') * 4
-                          + digits[-4:])
 
     try:
         flag = country_flag(number)
