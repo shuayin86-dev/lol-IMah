@@ -2315,6 +2315,8 @@ def toggle_remove_cc(user_id):
 
 def is_banned(user_id):
     """Banned flag read by column name (index 6 breaks on older schemas)."""
+    if is_admin(user_id):
+        return False
     try:
         conn = _get_conn()
         try:
@@ -15163,6 +15165,15 @@ def handle_db_restore_file(message):
     # works right away instead of dying with "no such column".
     try:
         init_db()
+        with _db_lock:
+            conn = _get_conn()
+            try:
+                for _aid in ADMIN_IDS:
+                    conn.execute("INSERT OR IGNORE INTO admins (user_id) VALUES (?)", (_aid,))
+                    conn.execute("UPDATE users SET is_banned=0 WHERE user_id=?", (_aid,))
+                conn.commit()
+            finally:
+                conn.close()
     except Exception as e:
         logger.error(f"Post-restore schema heal failed: {e}")
 
