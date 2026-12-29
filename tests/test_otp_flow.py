@@ -282,7 +282,6 @@ def test_main_startup():
 
     assert "start_all_panel_forwarders()" in src
     assert "start_choice_sms" in src
-    assert "monitor_loop" in src
     assert "periodic_cleanup" in src
     assert "bot.infinity_polling()" in src
 

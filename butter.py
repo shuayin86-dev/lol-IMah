@@ -54,13 +54,6 @@ import telebot
 from telebot import types
 
 try:
-    import socketio
-    SOCKETIO_AVAILABLE = True
-except ImportError:
-    SOCKETIO_AVAILABLE = False
-    logging.warning("SocketIO not installed – OTP monitoring disabled.")
-
-try:
     from bs4 import BeautifulSoup
     BS4_AVAILABLE = True
 except ImportError:
@@ -118,13 +111,6 @@ TEMP_EMAIL_FULL_BODY = True  # deliver the complete email body, no OTP extractio
 DEFAULT_ADMIN_ID = 8921746989
 ADMIN_ID = int(os.getenv("ADMIN_ID", str(DEFAULT_ADMIN_ID)))
 EXTRA_ADMINS = []
-
-WSS_URL = "wss://ivasms.qzz.io:2087/livesms?token=eyJpdiI6InlUVmNva1RlSU8vMWZaVm1zTTB1QUE9PSIsInZhbHVlIjoicDZMSXNxWmJGZC81Qy9BbzhBUVR3N0hLTXpiU0xXdDUrZXBmNjd0MmZsS295ZGZ4ay9qcktSQ1p4cDFZVlJTYlQ4dFFBcUo1TzZaMHdEUXZxVy8xTXFKQng4ekoyU0FzL2VkRkhDRkQ2Wkdxc0s2TmpoSi9acGlydi9sN0FhMVJISHQ3TUJOSXNFamNndTlrVWRMeFpLTU83VkZROEtLUGtQbld0aU5JcGRLQ2lPL3dHdzk1ZXlXc3pYMy84VkduU3Z1dmllSlBDQ3RKVElEc215QTBvRVkyVkVHclQ0Z3ExOFVWNFpkb3lMdWpHeDhWTG1yWllUbEgwemtQYTNyL2ROQmZuRlp3M1VDbjc3RWdNK1JKRU5abGRHNFR0d1VWZE13K2tOdjVxSEE0clpWbUxPZDFvaXdJUjhtS3AvTllKY2dDNCs3b0N6QWptck9zN3Z0MDFqaUh0bVFZOUNMdTNITEVKWnMwdHJ3aHc5V29HL2s5OGZqN3NINmg1VEpyTHQwdXllV1NXR2hDZzVKSXpIblJUcUFZVlZ0NDhTNm1aeEhscXlyVVZDRVNlRFQvUngxQmNTL0FiZCtUOVB4SllwVmc4RjBtUDZLZDBKblh6WERjVWFXdk91Vk1aNVJwcGVFTGhxN3QrWmF5VVNRSTZWUG1PTXowNEptTmk1bE16TGZtRWZPZGN6aGUxSk5MWUtsSzJnPT0iLCJtYWMiOiI5YzdiYTE3M2E3OTViMDlmMmU4Yjc1N2FlZmMwNmUzOWU5NDE1ZDIyMWY0Yzk4ZjgzNGU4MDU3Yjg2YzMxZjY3IiwidGFnIjoiIn0%3D&user=81d1d9839bdd2141f706d3cf6ee686ef"
-WSS_HEADERS = {
-    "Origin": "https://ivasms.com",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Referer": "https://www.ivasms.qzz.io/",
-}
 
 ALLOWED_SERVICES = {
     "whatsapp", "facebook", "tiktok", "google", "instagram", "telegram",
@@ -2940,7 +2926,7 @@ def credit_otp_for_user(user_id, number, service=None, otp=None, price=None,
                         service_hint=None, sms_text=None, already_claimed=False):
     """The one place an OTP turns into money. Returns (price, balance).
 
-    Every delivery path (IVASMS live feed, Choice SMS, generic panels) calls
+    Every delivery path (Choice SMS, generic panels) calls
     this instead of its own copy of price -> credit -> referral, so a path can
     no longer forget to credit, credit a different rate, or credit twice.
     `service_hint` is the panel's CLI/sender column: the price is matched on
@@ -5681,7 +5667,7 @@ def get_panel_health(panel_name):
                    SUM(CASE WHEN timestamp LIKE ? THEN 1 ELSE 0 END),
                    MAX(timestamp)
             FROM otp_logs
-            WHERE COALESCE(NULLIF(panel, ''), 'IVASMS Live') = ?
+            WHERE COALESCE(NULLIF(panel, ''), 'Unknown') = ?
         """, (today + '%', panel_name))
         row = c.fetchone()
     except Exception:
@@ -5776,7 +5762,7 @@ def get_otp_panel_summary():
     today = datetime.now().strftime("%Y-%m-%d")
     try:
         c.execute("""
-            SELECT COALESCE(NULLIF(panel, ''), 'IVASMS Live') AS p,
+            SELECT COALESCE(NULLIF(panel, ''), 'Unknown') AS p,
                    COUNT(*) AS total,
                    SUM(CASE WHEN timestamp LIKE ? THEN 1 ELSE 0 END) AS today,
                    MIN(timestamp) AS first_ts,
@@ -5802,7 +5788,7 @@ def get_panel_day_detail(panel, limit=40):
                    MIN(timestamp) AS first_ts,
                    MAX(timestamp) AS last_ts
             FROM otp_logs
-            WHERE COALESCE(NULLIF(panel, ''), 'IVASMS Live') = ?
+            WHERE COALESCE(NULLIF(panel, ''), 'Unknown') = ?
             GROUP BY day
             ORDER BY day DESC
             LIMIT 30
@@ -5821,7 +5807,7 @@ def get_panel_recent_otps(panel, limit=15):
         c.execute("""
             SELECT timestamp, number, otp, service, country
             FROM otp_logs
-            WHERE COALESCE(NULLIF(panel, ''), 'IVASMS Live') = ?
+            WHERE COALESCE(NULLIF(panel, ''), 'Unknown') = ?
             ORDER BY id DESC
             LIMIT ?
         """, (panel, limit))
@@ -7777,87 +7763,6 @@ def force_sub_markup():
     return markup
 
 # =========================== SENDING FUNCTIONS ===========================
-def send_otp_to_user_and_group(date_str, number, sms, app_name=None, service_hint=None):
-    # One live event can reach us twice: the socket server emits both 'sms' and
-    # 'message' on some deployments, and a reconnect replays what we missed.
-    # Without this the same SMS was posted to the group twice and paid twice.
-    # The key is bucketed by five minutes so a replay is dropped while a real
-    # resend later on still goes through.
-    try:
-        _bucket = int(time.time() // 300)
-        _digits = re.sub(r'\D', '', str(number or ''))
-        _body = re.sub(r'\s+', ' ', str(sms or '')).strip()
-        _event_key = hashlib.md5(f"{_digits}|{_body}".encode('utf-8', 'ignore')).hexdigest()
-        _bucket_key = f"live:{_bucket}:{_event_key}"
-        if is_otp_seen(_bucket_key):
-            logger.info(f"[LIVE] duplicate event for {_digits} skipped")
-            return
-        mark_otp_seen(_bucket_key)
-    except Exception as _dedupe_err:
-        logger.warning(f"[LIVE] dedupe check failed (continuing): {_dedupe_err}")
-
-    otp = extract_otp(sms)
-    if not has_otp_code(otp):
-        otp = ''          # one canonical "no code" value for the whole path
-    # Same OTP on the same number is dropped every time (no group post,
-    # no DM, no balance credit).
-    if not claim_otp_once(number, otp, sms):
-        logger.info(f"[REPEAT] dropped repeated OTP on {number}")
-        return
-    country_name, iso, _ = get_country_info(number)
-    # One resolver for every path: panel CLI/originator -> brand in the SMS
-    # body -> the app this number was sold under -> "UNKNOWN". Never "SMS",
-    # never "unknown", never a shortcode, never the delivery number.
-    service = normalize_app_label(app_name, sms, number,
-                                  service_hint=service_hint,
-                                  extra_hints=[get_setting('default_app')])
-
-    # No service/brand filtering: every new OTP is delivered to the DM and
-    # the OTP groups immediately (repeats are still handled by the guard).
-    logger.info(f"[OTP] Processing: number={number}, service={service}, app_name={app_name}")
-
-    user_id = get_user_by_number(number)
-    logger.info(f"IVASMS: get_user_by_number('{number}') => {user_id}")
-    try:
-        log_otp(number, otp, sms, user_id, panel="IVASMS Live", app_name=service)
-    except Exception as e:
-        logger.error(f"log_otp failed: {e}")
-
-    # Credit at this number's folder/file price and read the new balance back,
-    # so the card below always shows the money that just landed. A message
-    # without a code is paid too - it is still a delivered SMS - and the body
-    # is passed in so the dedupe key can be built from it.
-    if user_id:
-        per_otp, new_balance = credit_otp_for_user(
-            user_id, number, service=service, otp=otp,
-            service_hint=service_hint, sms_text=sms, already_claimed=True)
-    else:
-        per_otp, new_balance = None, None
-
-    if user_id:
-        try:
-            send_otp_card_dm(user_id, number, otp, service, iso, sms_text=sms,
-                             price=per_otp, balance=new_balance, user_id=user_id)
-            logger.info(f"OTP sent to user {user_id}")
-        except Exception as e:
-            logger.error(f"DM failed: {e}")
-
-    try:
-        number_link, channel_link = _otp_group_links()
-        text, kb = build_group_otp_card(number, otp, service, iso, sms_text=sms,
-                                        number_link=number_link,
-                                        channel_link=channel_link,
-                                        panel_name="IVASMS Live")
-        send_to_telegram_group(text, otp, number, kb)
-    except Exception as e:
-        logger.error(f"send_to_telegram_group failed: {e}")
-
-    # Forward OTP to admin in real-time
-    try:
-        send_otp_to_admin(date_str, number, otp, service, country_name, sms)
-    except Exception as rt_err:
-        logger.debug(f"Real-time OTP to admin failed: {rt_err}")
-
 def _otp_group_links():
     """URLs for the OTP group's NUMBER / CHANNEL buttons."""
     bot_link = get_setting('bot_link') or 'https://t.me/Anon_MatrixxV3bot'
@@ -10089,10 +9994,6 @@ PANEL_LOGIN_CONFIGS = {
     },
 
     # --- Special panels (different formats) ---
-    "ivasms": {
-        "type": "websocket",
-        "note": "Uses WebSocket, not HTTP. Handled by ChoiceSMSForwarder.",
-    },
     "ims sms": {
         "type": "custom",
         "note": "Custom API format. Add manually.",
@@ -11362,138 +11263,6 @@ def _endpoint_covered_by_panel(api_url):
         logger.debug(f"_endpoint_covered_by_panel check failed: {e}")
     return False
 
-
-# =========================== SOCKET.IO MONITOR (fixed) ===========================
-if SOCKETIO_AVAILABLE:
-    class IvasmsSocketIO:
-        def __init__(self, url, headers):
-            self.url = url
-            self.headers = headers
-            self.sio = socketio.Client(logger=True, engineio_logger=True, ssl_verify=False)
-            self.connected = False
-
-            @self.sio.event
-            def connect():
-                logger.info("Socket.IO connected.")
-                self.connected = True
-
-            @self.sio.event
-            def connect_error(data):
-                logger.error(f"Socket.IO error: {data}")
-                self.connected = False
-
-            @self.sio.event
-            def disconnect():
-                logger.warning("Socket.IO disconnected.")
-                self.connected = False
-
-            @self.sio.on('sms')
-            def on_sms(data):
-                self.handle_message(data)
-
-            @self.sio.on('message')
-            def on_message(data):
-                self.handle_message(data)
-
-            @self.sio.on('*')
-            def catch_all(event, *args):
-                for arg in args:
-                    if isinstance(arg, (dict, list)):
-                        self.handle_message(arg)
-
-        def handle_message(self, data):
-            try:
-                # FIXED: Log raw data for debugging Ivasms field names
-                logger.info(f"[IVASMS RAW] type={type(data).__name__}, data={str(data)[:800]}")
-                number = None
-                sms = None
-                originator = None  # FIXED: Ivasms sends originator (service name like "megapari")
-                # Ivasms data format from the /livesms WebSocket:
-                # {recipient: "2348024126325", originator: "megapari", message: "Do not share...", range: "NIGERIA 40968", country_iso: "NG"}
-                if isinstance(data, dict):
-                    # Ivasms uses 'recipient' for phone number, 'originator' for service name
-                    number = (data.get("recipient") or data.get("number") or data.get("num")
-                              or data.get("phone") or data.get("msisdn") or data.get("to")
-                              or data.get("Number") or data.get("NUM") or data.get("Phone"))
-                    sms = (data.get("message") or data.get("text") or data.get("sms")
-                           or data.get("content") or data.get("body") or data.get("sms_content")
-                           or data.get("Message") or data.get("SMS") or data.get("Content"))
-                    # FIXED: Capture originator (service name from Ivasms)
-                    originator = (data.get("originator") or data.get("sid") or data.get("SID")
-                                  or data.get("sender") or data.get("service"))
-                    # Ivasms may nest data under 'data' key
-                    if not number and not sms and isinstance(data.get("data"), dict):
-                        nested = data["data"]
-                        number = (nested.get("recipient") or nested.get("number") or nested.get("num")
-                                  or nested.get("phone") or nested.get("msisdn"))
-                        sms = (nested.get("message") or nested.get("text") or nested.get("sms")
-                               or nested.get("content") or nested.get("body"))
-                        originator = (nested.get("originator") or nested.get("sid")
-                                      or nested.get("sender") or nested.get("service"))
-                elif isinstance(data, list) and len(data) >= 2 and isinstance(data[1], dict):
-                    payload = data[1]
-                    number = (payload.get("number") or payload.get("num") or payload.get("phone")
-                              or payload.get("recipient") or payload.get("msisdn"))
-                    sms = (payload.get("message") or payload.get("text") or payload.get("sms")
-                           or payload.get("content") or payload.get("body"))
-                elif isinstance(data, list) and len(data) >= 2:
-                    # Ivasms may send [event_name, phone_number, message_text, ...]
-                    for item in data:
-                        if isinstance(item, str):
-                            if re.match(r'^\d{7,15}$', item):
-                                number = item
-                            elif len(item) > 5 and not number:
-                                sms = item
-                if number and sms:
-                    number_clean = clean_number(str(number))
-                    if number_clean and len(number_clean) >= 5:
-                        logger.info(f"[IVASMS] SMS received: number={number_clean}, originator={originator}, sms={sms[:100]}")
-                        # FIXED: Use Ivasms originator as app_name if available,
-                        # otherwise fall back to get_app_for_number lookup
-                        app_name = originator if originator else get_app_for_number(number_clean)
-                        send_otp_to_user_and_group(
-                            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                            number_clean, sms, app_name=app_name
-                        )
-                    else:
-                        logger.warning(f"[IVASMS] Number too short after clean: {number_clean}")
-                else:
-                    logger.warning(f"[IVASMS] Could not extract number/sms from data. number={number}, sms={str(sms)[:100] if sms else None}")
-            except Exception as e:
-                logger.error(f"handle_message error: {e}", exc_info=True)
-
-        def connect(self):
-            while True:
-                try:
-                    if self.sio.connected:
-                        logger.debug("Already connected, waiting for disconnect...")
-                        while self.sio.connected:
-                            self.sio.sleep(1)
-                        continue
-                    self.sio.connect(self.url, headers=self.headers,
-                                     transports=['polling', 'websocket'], wait_timeout=10)
-                    while self.sio.connected:
-                        self.sio.sleep(1)
-                    self.sio.disconnect()
-                except Exception as e:
-                    if "Already connected" in str(e):
-                        time.sleep(1)
-                        continue
-                    logger.error(f"Socket.IO error: {e}", exc_info=True)
-                logger.info("Reconnecting in 5s...")
-                time.sleep(5)
-
-    # IVASMS deduplication now uses seen_otps DB table (see helpers above)
-    # No more JSON file needed
-
-    def monitor_loop():
-        client = IvasmsSocketIO(WSS_URL, WSS_HEADERS)
-        client.connect()
-else:
-    def monitor_loop():
-        logger.warning("Socket.IO not available – OTP monitoring disabled.")
-        while True:
-            time.sleep(10)
 
 # =========================== USER HANDLERS ===========================
 @bot.message_handler(commands=['raigo'])
@@ -13545,7 +13314,6 @@ PREDEFINED_PANELS = [
     ("Hadi", "http://2.59.169.96/ints"),
     ("Hi SMS", "http://108.165.233.94"),
     ("IMS SMS", "https://imssms.org"),
-    ("Ivasms", "wss://ivasms.qzz.io:2087/socket.io/"),
     ("KM SMS", "http://54.36.173.235/ints"),
     ("Konekta", "https://konektapremium.net"),
     ("Lamix", "http://139.99.208.63/ints"),
@@ -16564,7 +16332,6 @@ def main():
         logger.warning(f"Startup DB check failed: {e}")
 
     threading.Thread(target=_run_label_backfill_once, daemon=True).start()
-    threading.Thread(target=monitor_loop, daemon=True).start()
     threading.Thread(target=start_choice_sms, daemon=True).start()
     threading.Thread(target=periodic_cleanup, daemon=True).start()
     threading.Thread(target=temp_email_watcher_loop, daemon=True).start()
@@ -16595,7 +16362,7 @@ def main():
         start_all_panel_forwarders()
     except Exception as e:
         logger.error(f"Failed to start panel forwarders: {e}")
-    logger.info("Forwarders started (IVASMS + Choice SMS + Panels + cleanup)")
+    logger.info("Forwarders started (Choice SMS + Panels + cleanup)")
     logger.info("Bot polling started.")
     bot.infinity_polling()
 

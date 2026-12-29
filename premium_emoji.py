@@ -292,7 +292,7 @@ def premiumize(text):
 
 
 # ======================= OTP GROUP MESSAGE FORMAT =======================
-# One shared builder for every sender (bot.py's IVASMS, Choice SMS and panel
+# One shared builder for every sender (Choice SMS and panel
 # forwarders, plus temp_numbers_panel.py), so the OTP group always gets the
 # same layout: flag + #ISO + app icon + watermark number, an #AR/#EN tag
 # line, a full-width green copy button carrying the REAL otp, and the blue

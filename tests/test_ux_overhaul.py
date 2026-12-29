@@ -112,11 +112,11 @@ def test_panels_default_group():
     print("  PASS: panels_default_group")
 
 
-def test_ivasms_relogin():
+def test_panel_relogin():
     src = read_bot()
     assert "empty_polls" in src
     assert "cookies.clear()" in src
-    print("  PASS: ivasms_relogin")
+    print("  PASS: panel_relogin")
 
 
 def test_compile():
@@ -133,7 +133,7 @@ if __name__ == "__main__":
         test_withdrawal_buttons, test_user_display, test_editable_settings,
         test_rate_limiting, test_broadcast_media, test_traffic_rates,
         test_stock_upload_format, test_leaderboard_otp, test_panels_default_group,
-        test_ivasms_relogin, test_compile,
+        test_panel_relogin, test_compile,
     ]
     passed = failed = 0
     for t in tests:

@@ -42,7 +42,7 @@ def check(name, cond, detail=""):
         fails.append(name)
 
 
-# --- happy path: IVASMS sender -------------------------------------------------
+# --- happy path: group sender --------------------------------------------------
 text, kb = bot.build_otp_group_message(
     "+263771238206", "030061", "paypal", "ZW",
     number_link="https://t.me/num", channel_link="https://t.me/ch")
