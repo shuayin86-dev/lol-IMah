@@ -5,7 +5,6 @@ Covers: detect_api_style, build_api_panel_config, save_panel_format_config,
 save_sms_panel (name-keyed upsert) and SMSPanelForwarder construction -- i.e.
 the exact sequence _finish_add_panel runs. No network is touched.
 """
-import os
 import sys
 import tempfile
 

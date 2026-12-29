@@ -5,7 +5,7 @@ Verifies that when a user is assigned several numbers (num_per_request > 1),
 OTPs arriving on ANY of their numbers match the user, release/availability
 handle CSV cells, and conflicts are still rejected.
 """
-import os, sys, json, sqlite3, tempfile, importlib.util, types
+import os, sys, json, sqlite3, tempfile, importlib.util
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))

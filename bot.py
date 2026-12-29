@@ -2800,7 +2800,8 @@ def get_price_for_number(number, app_hint=None):
             if _fname:
                 file_prices[(_folder, _fname)] = _p
 
-    best = None  # (rank, price) — highest rank wins
+    best_rank = None
+    best_price = None
     for row in rows:
         row_id, nums_json, row_app, price = row[0], row[1], row[2], row[3]
         folder = row[4] if len(row) > 4 else None
@@ -2828,10 +2829,10 @@ def get_price_for_number(number, app_hint=None):
             # row_id breaks ties the same way every time (newest row wins), so
             # the same number can never pay two different rates on two polls.
             rank = (1 if app_match else 0, tier[0], tier[1], row_id)
-            if best is None or rank > best[0]:
-                best = (rank, p)
-    if best:
-        return best[1]
+            if best_rank is None or rank > best_rank:
+                best_rank, best_price = rank, p
+    if best_price is not None:
+        return best_price
     # Sold numbers are removed from combos, so their rate no longer exists in
     # stock. The assignment kept a copy: use it instead of paying nothing.
     try:
@@ -11437,7 +11438,8 @@ def send_welcome(message):
                 notify_admin_join_request(user_id, _uname, _fname, _lname)
                 send_join_gate_message(chat_id, user_id)
                 return
-            if _req is not None and str(_req[4] or "pending") != "approved":
+            if _req is not None and (len(_req) < 5 or
+                                     str(_req[4] or "pending") != "approved"):
                 send_join_gate_message(chat_id, user_id)
                 return
         if message.text and 'ref_' in message.text:
@@ -11757,7 +11759,9 @@ def show_user_services(chat_id):
     conn.close()
     apps = [r[0] for r in rows if r[0]]
     if not apps:
-        apps = ["WhatsApp"]
+        bot.send_message(chat_id, f"{pe('cross', chr(0x274C))} <b>No stock available.</b>",
+                         parse_mode="HTML")
+        return
     markup = types.InlineKeyboardMarkup(row_width=2)
     for app in apps:
         markup.add(ibtn(app, callback_data=f"usr_app|{app}", style="primary", icon_id=app_icon_id(app)))

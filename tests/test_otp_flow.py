@@ -7,8 +7,6 @@ and testing the logic patterns — no network calls, no bot imports.
 import re
 import sys
 import os
-import sqlite3
-import hashlib
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 

@@ -237,7 +237,6 @@ def main():
         check(f"extract_otp({text[:26]!r}) == {want}", got == want, f"(got {got})")
 
     print("\n--- delivery + first-run skip ---")
-    sent_before = len(FakeHandler.tg_calls)
     FakeHandler.rows = list(INITIAL_ROWS) + [NEW_ROW]
     rows = tnp.fetch_otps()
     check("new row picked up", len(rows) == 3, f"(got {len(rows)})")

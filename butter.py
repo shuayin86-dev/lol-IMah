@@ -2793,7 +2793,8 @@ def get_price_for_number(number, app_hint=None):
             if _fname:
                 file_prices[(_folder, _fname)] = _p
 
-    best = None  # (rank, price) — highest rank wins
+    best_rank = None
+    best_price = None
     for row in rows:
         row_id, nums_json, row_app, price = row[0], row[1], row[2], row[3]
         folder = row[4] if len(row) > 4 else None
@@ -2821,9 +2822,9 @@ def get_price_for_number(number, app_hint=None):
             # row_id breaks ties the same way every time (newest row wins), so
             # the same number can never pay two different rates on two polls.
             rank = (1 if app_match else 0, tier[0], tier[1], row_id)
-            if best is None or rank > best[0]:
-                best = (rank, p)
-    return best[1] if best else None
+            if best_rank is None or rank > best_rank:
+                best_rank, best_price = rank, p
+    return best_price
 
 def resolve_credit_price(number, app_hint=None):
     """What one OTP on this number pays: the price the admin set, nothing else.
@@ -11681,7 +11682,9 @@ def show_user_services(chat_id):
     conn.close()
     apps = [r[0] for r in rows if r[0]]
     if not apps:
-        apps = ["WhatsApp"]
+        bot.send_message(chat_id, f"{pe('cross', chr(0x274C))} <b>No stock available.</b>",
+                         parse_mode="HTML")
+        return
     markup = types.InlineKeyboardMarkup(row_width=2)
     for app in apps:
         markup.add(ibtn(app, callback_data=f"usr_app|{app}", style="primary", icon_id=app_icon_id(app)))

@@ -67,12 +67,12 @@ def test_sesskey_caching():
 
     fw = MockForwarder()
     # First call: should search
-    result1 = fw._get_sesskey_impl()
+    result1 = fw._get_sesskey_impl()  # pylint: disable=assignment-from-none
     assert result1 is None
     assert fw._search_count == 1
 
     # Second call: should skip search (cached)
-    result2 = fw._get_sesskey_impl()
+    result2 = fw._get_sesskey_impl()  # pylint: disable=assignment-from-none
     assert result2 is None
     assert fw._search_count == 1, "Search should NOT run again after caching"
 

@@ -9,7 +9,6 @@ Bugs fixed:
   * admin_reject_reason_step referenced an undefined 'req_id' (NameError).
   * admin_approve_wd referenced an undefined 'amt_str' (NameError).
 """
-import os
 import sys
 import inspect
 import tempfile

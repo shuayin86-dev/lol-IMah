@@ -53,8 +53,8 @@ def run_panel_standalone(module_name):
 def run_panel_with_config(module_name, config):
     """Run a panel using config dict with base_panel.py."""
     try:
-        from panels.base_panel import BasePanel
-        from panels import panel_template as template_mod
+        from panels.base_panel import BasePanel  # pylint: disable=import-error,no-name-in-module
+        from panels import panel_template as template_mod  # pylint: disable=import-error,no-name-in-module
 
         # Create panel class from template
         class Panel(BasePanel):

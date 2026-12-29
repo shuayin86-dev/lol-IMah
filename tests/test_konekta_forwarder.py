@@ -321,7 +321,7 @@ check("empty otp_groups falls back to bot.py's default group",
 print("\n=== _tg_send retries without premium tags on HTTP 400 ===")
 
 
-class _Resp:
+class _Resp2:
     def __init__(self, code, body):
         self.status_code = code
         self.text = body
@@ -333,8 +333,8 @@ post_calls = []
 def _fake_post(url, data=None, timeout=None):
     post_calls.append(dict(data))
     if len(post_calls) == 1:
-        return _Resp(400, "Bad Request: cannot parse entities")
-    return _Resp(200, "OK")
+        return _Resp2(400, "Bad Request: cannot parse entities")
+    return _Resp2(200, "OK")
 
 
 real_post, real_token3 = kf.requests.post, kf.BOT_TOKEN

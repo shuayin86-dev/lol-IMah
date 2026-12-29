@@ -4,7 +4,7 @@ Functional test for the Dream SMS API panel integration.
 Loads bot.py and runs simulated /api/v1/messages records through the real
 SMSPanelForwarder._dreamsms_parse path (no network, no Telegram calls).
 """
-import os, sys, sqlite3, tempfile, importlib.util
+import os, sys, tempfile, importlib.util
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))

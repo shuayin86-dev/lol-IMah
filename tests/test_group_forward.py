@@ -6,7 +6,7 @@
 3. The shared reference-format builder produces parse-safe HTML for
    hostile inputs and always carries the REAL otp on the copy button.
 """
-import sys, types as _t, re
+import sys, re
 
 # --- minimal stubs so bot.py imports without Telegram network ---
 import unittest.mock as mock
